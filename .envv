@@ -1,0 +1,17 @@
+SECRET_KEY=<genera una nueva, distinta a la de local>
+DEBUG=False
+ALLOWED_HOSTS=localhost,127.0.0.1,<IP_PUBLICA_EC2_BACKEND>
+
+DB_NAME=postgres
+DB_USER=postgres
+DB_PASSWORD=<contraseña maestra de la RDS>
+DB_HOST=<endpoint copiado desde la consola>
+DB_PORT=5432
+
+CORS_ALLOWED_ORIGINS=http://<IP_PUBLICA_EC2_FRONTEND>
+CSRF_TRUSTED_ORIGINS=http://<IP_PUBLICA_EC2_FRONTEND>
+
+ACCESS_TOKEN_LIFETIME_MIN=60
+REFRESH_TOKEN_LIFETIME_DAYS=1
+
+AWS_DEFAULT_REGION=us-east-1

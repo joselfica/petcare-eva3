@@ -17,34 +17,47 @@ Convenciones:
 """
 
 from pathlib import Path
+from datetime import timedelta
 from decouple import config, Csv
 
 # ============================================================================
 # RUTAS BASE
-# ----------------------------------------------------------------------------
-# BASE_DIR apunta a la raíz del proyecto (donde está manage.py).
 # ============================================================================
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 # ============================================================================
 # SEGURIDAD
-# ----------------------------------------------------------------------------
-# SECRET_KEY: clave criptográfica para firmar sesiones, CSRF y mensajes.
-# DEBUG: en producción (AWS EC2) DEBE ser False.
-# ALLOWED_HOSTS: dominios/IPs aceptados. En EC2 se agrega la IP pública.
 # ============================================================================
 SECRET_KEY = config('SECRET_KEY')
-
 DEBUG = config('DEBUG', default=False, cast=bool)
-
 ALLOWED_HOSTS = config('ALLOWED_HOSTS', cast=Csv())
+
+# CORS — Actividad 1 EVA4
+CORS_ALLOWED_ORIGINS = config('CORS_ALLOWED_ORIGINS', cast=Csv(), default='')
+CSRF_TRUSTED_ORIGINS = config('CSRF_TRUSTED_ORIGINS', cast=Csv(), default='')
+
+# Si usas cookies cross-origin (SessionAuth desde el navegador), activa:
+# CORS_ALLOW_CREDENTIALS = True
+
+
+# ============================================================================
+# BASE DE DATOS — PostgreSQL
+# ============================================================================
+DATABASES = {
+    'default': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME':     config('DB_NAME'),
+        'USER':     config('DB_USER'),
+        'PASSWORD': config('DB_PASSWORD'),
+        'HOST':     config('DB_HOST', default='localhost'),
+        'PORT':     config('DB_PORT', default='5432'),
+    }
+}
 
 
 # ============================================================================
 # APLICACIONES INSTALADAS
-# ----------------------------------------------------------------------------
-# Apps nativas + DRF (requerido por el enunciado) + app de dominio `clinica`.
 # ============================================================================
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -53,9 +66,11 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'django_extensions',
 
     # Terceros
     'rest_framework',
+    'corsheaders',                 # === NUEVO: CORS para frontend desacoplado ===
 
     # Proyecto
     'clinica',
@@ -65,11 +80,13 @@ INSTALLED_APPS = [
 # ============================================================================
 # MIDDLEWARE
 # ----------------------------------------------------------------------------
-# Orden crítico: Security → Session → Auth → CSRF.
+# Orden crítico: CorsMiddleware ANTES de CommonMiddleware.
+# Security → Session → Common → CORS → CSRF → Auth → Messages → XFrame.
 # ============================================================================
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
+    'corsheaders.middleware.CorsMiddleware',           # === NUEVO ===
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
@@ -86,7 +103,6 @@ ROOT_URLCONF = 'petcare.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        # Carpeta global para templates compartidos (base, login, admin override)
         'DIRS': [BASE_DIR / 'templates'],
         'APP_DIRS': True,
         'OPTIONS': {
@@ -104,24 +120,6 @@ WSGI_APPLICATION = 'petcare.wsgi.application'
 
 
 # ============================================================================
-# BASE DE DATOS — PostgreSQL
-# ----------------------------------------------------------------------------
-# Configuración vía variables de entorno. En EC2, PostgreSQL corre en la
-# misma instancia, por lo que DB_HOST=localhost también aplica.
-# ============================================================================
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.postgresql',
-        'NAME': config('DB_NAME'),
-        'USER': config('DB_USER'),
-        'PASSWORD': config('DB_PASSWORD'),
-        'HOST': config('DB_HOST', default='localhost'),
-        'PORT': config('DB_PORT', default='5432'),
-    }
-}
-
-
-# ============================================================================
 # VALIDACIÓN DE CONTRASEÑAS
 # ============================================================================
 AUTH_PASSWORD_VALIDATORS = [
@@ -129,6 +127,27 @@ AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
     {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'},
     {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
+]
+
+
+# ============================================================================
+# HASHERS DE CONTRASEÑAS — Actividad 3 EVA 4
+# ----------------------------------------------------------------------------
+# Argon2id es el estándar recomendado por OWASP (2024) para almacenar
+# contraseñas: resistente a ataques con GPU/ASIC, configurable en memoria,
+# tiempo e hilos. Se deja PBKDF2 al final como fallback para que Django
+# pueda seguir verificando hashes antiguos si existieran.
+#
+# Orden de verificación: Django prueba cada hasher en orden. Solo el
+# primero se usa para CREAR hashes nuevos; los demás se usan para
+# VERIFICAR hashes existentes (y migrarlos automáticamente al primero
+# cuando el usuario inicia sesión).
+# ============================================================================
+PASSWORD_HASHERS = [
+    'django.contrib.auth.hashers.Argon2PasswordHasher',   # ← crear nuevos
+    'django.contrib.auth.hashers.PBKDF2PasswordHasher',   # ← verificar viejos
+    'django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher',
+    'django.contrib.auth.hashers.BCryptSHA256PasswordHasher',
 ]
 
 
@@ -143,10 +162,6 @@ USE_TZ = True
 
 # ============================================================================
 # ARCHIVOS ESTÁTICOS Y MEDIA
-# ----------------------------------------------------------------------------
-# STATIC_ROOT: destino de `collectstatic` (Nginx la sirve en EC2).
-# STATICFILES_DIRS: carpeta `static/` para CSS/JS propios.
-# MEDIA_ROOT: archivos subidos (exámenes, fotos de mascotas, etc.).
 # ============================================================================
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
@@ -160,23 +175,45 @@ MEDIA_ROOT = BASE_DIR / 'media'
 # AUTENTICACIÓN — LOGIN / LOGOUT
 # ============================================================================
 LOGIN_URL = '/accounts/login/'
-LOGIN_REDIRECT_URL = '/dashboard/'  # <--- ¡ESTO ES CLAVE!
+LOGIN_REDIRECT_URL = '/dashboard/'
 LOGOUT_REDIRECT_URL = '/'
 
 
 # ============================================================================
 # DJANGO REST FRAMEWORK
 # ----------------------------------------------------------------------------
-# Autenticación por sesión + Basic. Permiso por defecto: autenticado.
+# Autenticación principal: JWT. Se mantiene SessionAuthentication como
+# fallback para el admin navegable y pruebas desde el navegador.
 # ============================================================================
 REST_FRAMEWORK = {
-    'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework.authentication.SessionAuthentication',
-        'rest_framework.authentication.BasicAuthentication',
-    ],
-    'DEFAULT_PERMISSION_CLASSES': [
+    'DEFAULT_AUTHENTICATION_CLASSES': (
+        'rest_framework_simplejwt.authentication.JWTAuthentication',  # === NUEVO ===
+        'rest_framework.authentication.SessionAuthentication',        # fallback
+        'rest_framework.authentication.BasicAuthentication',          # fallback
+    ),
+    'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
-    ],
+    ),
+    'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',  # === NUEVO ===
+    'PAGE_SIZE': 20,                                                               # === NUEVO ===
+}
+
+
+# ============================================================================
+# SIMPLE JWT — tiempos parametrizados
+# ============================================================================
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME':  timedelta(minutes=config('ACCESS_TOKEN_LIFETIME_MIN', default=60, cast=int)),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=config('REFRESH_TOKEN_LIFETIME_DAYS', default=1, cast=int)),
+    'ROTATE_REFRESH_TOKENS':  True,
+    'BLACKLIST_AFTER_ROTATION': True,
+    'UPDATE_LAST_LOGIN': True,
+    'ALGORITHM': 'HS256',
+    'SIGNING_KEY': SECRET_KEY,
+    'AUTH_HEADER_TYPES': ('Bearer',),
+    'AUTH_HEADER_NAME': 'HTTP_AUTHORIZATION',
+    'USER_ID_FIELD': 'id',
+    'USER_ID_CLAIM': 'user_id',
 }
 
 
@@ -185,19 +222,9 @@ REST_FRAMEWORK = {
 # ============================================================================
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
+
 # ============================================================================
 # SEGURIDAD DE SESIONES
-# ----------------------------------------------------------------------------
-# En un sistema clínico, es crucial que las sesiones expiren por inactividad
-# para proteger la privacidad de las fichas médicas.
-# SESSION_COOKIE_AGE: Tiempo de vida de la cookie de sesión en segundos.
-#   3600 = 60 minutos. (Puedes poner 1800 para 30 minutos).
-# SESSION_EXPIRE_AT_BROWSER_CLOSE: Si es True, la sesión muere al cerrar el
-#   navegador. Lo dejamos en False para que el usuario no pierda el trabajo si
-#   cierra la pestaña por error, pero la inactividad lo sacará.
-# SESSION_SAVE_EVERY_REQUEST: Si es True, el contador de expiración se reinicia
-#   cada vez que el usuario hace clic o recarga una página. Esto es ideal para
-#   medir "inactividad" real.
 # ============================================================================
 SESSION_COOKIE_AGE = 3600  # 60 minutos
 SESSION_EXPIRE_AT_BROWSER_CLOSE = False

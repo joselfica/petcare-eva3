@@ -2,8 +2,13 @@
 ============================================================================
 Enrutamiento de la app `clinica` — PetCare EVA3
 ----------------------------------------------------------------------------
-Todas las rutas CRUD del sistema. Se usa app_name='clinica' para nombrar
-las URLs y referenciarlas con `{% url 'clinica:xxx' %}`.
+Rutas HTML (CBV + FBV) y endpoints JSON del portal en un único `urlpatterns`.
+Se monta desde `petcare/urls.py` con:
+
+    path('', include('clinica.urls'))
+
+Se usa app_name='clinica' para referenciar las URLs con
+`{% url 'clinica:xxx' %}`.
 ============================================================================
 """
 
@@ -15,10 +20,10 @@ from . import api
 app_name = 'clinica'
 
 urlpatterns = [
-    # Portal de clientes (PÚBLICO - Página de inicio)
+    # Portal de clientes (PÚBLICO)
     path('', views.PortalClienteView.as_view(), name='portal_cliente'),
 
-    # Dashboard interno (PRIVADO - Solo Staff)
+    # Dashboard interno (PRIVADO)
     path('dashboard/', views.HomeView.as_view(), name='home'),
 
     # Tutores
@@ -53,12 +58,12 @@ urlpatterns = [
     path('recordatorios/<int:pk>/eliminar/', views.RecordatorioDeleteView.as_view(), name='recordatorio_delete'),
     path('recordatorios/<int:pk>/marcar-enviado/', views.recordatorio_marcar_enviado, name='recordatorio_marcar_enviado'),
 
-    # API auxiliar (filtro dinámico de mascotas por tutor en el formulario de citas)
+    # API auxiliar del formulario de citas (filtro dinámico mascotas por tutor)
     path('api/mascotas/<int:tutor_id>/', views.api_mascotas_tutor, name='api_mascotas_tutor'),
 
-    # API pública (Portal de Clientes)
-    path('api/profesionales/', api.lista_profesionales, name='api_profesionales'),
-    path('api/mascotas/', api.lista_mascotas, name='api_mascotas'),
-    path('api/citas/', api.crear_cita, name='api_crear_cita'),
-    path('api/registro/', api.registrar_tutor_mascota, name='api_registro'),
+    # API pública del Portal de Clientes (JSON, sin JWT)
+    path('portal/profesionales/', api.lista_profesionales,     name='api_profesionales'),
+    path('portal/mascotas/',      api.lista_mascotas,          name='api_mascotas'),
+    path('portal/citas/',         api.crear_cita,              name='api_crear_cita'),
+    path('portal/registro/',      api.registrar_tutor_mascota, name='api_registro'),
 ]

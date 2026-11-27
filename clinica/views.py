@@ -4,12 +4,21 @@ Vistas de la app `clinica` — PetCare EVA3
 ----------------------------------------------------------------------------
 Archivo: clinica/views.py
 Propósito:
-    Implementa las vistas del sistema PetCare con CBV:
+    Implementa las vistas del sistema PetCare con dos capas:
+
+    1. VISTAS HTML (CBV + FBV):
         - HomeView (dashboard con KPIs y recordatorios).
         - CRUD de Tutores, Mascotas, Citas, Fichas Clínicas y Recordatorios.
         - PortalClienteView (portal público de clientes).
 
-Seguridad:
+    2. API REST (DRF ViewSets):
+        - TutorViewSet, MascotaViewSet, ProfesionalViewSet,
+          DisponibilidadViewSet, CitaViewSet, FichaClinicaViewSet,
+          RecordatorioViewSet.
+        - Autenticación por JWT (configurada en settings.REST_FRAMEWORK).
+        - Permisos por grupo para las fichas clínicas.
+
+Seguridad (capa HTML):
     - Todas las CBV heredan de `StaffRequiredMixin`, que combina
       LoginRequiredMixin + PermissionRequiredMixin con comportamiento
       correcto:
@@ -21,6 +30,13 @@ Seguridad:
       con raise_exception=True.
     - La validación de reglas de negocio de Cita se dispara automáticamente
       vía ModelForm (que llama full_clean()).
+
+Seguridad (capa API):
+    - El permiso global `IsAuthenticated` viene de settings.REST_FRAMEWORK.
+    - `FichaClinicaViewSet` restringe el acceso a los grupos
+      'Administrador' y 'Veterinario'.
+    - `CitaViewSet` reutiliza `CitaSerializer.validate()` para disparar
+      `full_clean()` y respetar la regla anti-solapamiento.
 ============================================================================
 """
 
@@ -47,6 +63,21 @@ from .models import (
     Cita, FichaClinica, Mascota, Recordatorio, Tutor,
 )
 
+# === NUEVO: imports para la capa API REST ===
+from rest_framework import viewsets, permissions
+from rest_framework.exceptions import PermissionDenied as DRFPermissionDenied
+
+from .models import Disponibilidad, Profesional  # === NUEVO: modelos que faltaban ===
+from .serializers import (
+    TutorSerializer,
+    MascotaSerializer,
+    ProfesionalSerializer,
+    DisponibilidadSerializer,
+    CitaSerializer,
+    FichaClinicaSerializer,
+    RecordatorioSerializer,
+)
+
 
 # ============================================================================
 # MIXIN PERSONALIZADO
@@ -65,7 +96,6 @@ class StaffRequiredMixin(LoginRequiredMixin, PermissionRequiredMixin):
     raise_exception = True
 
     def has_permission(self):
-        # Si no se declaró permiso explícito, basta con estar autenticado.
         if not getattr(self, 'permission_required', None):
             return self.request.user.is_authenticated
         return super().has_permission()
@@ -111,7 +141,7 @@ class HomeView(LoginRequiredMixin, TemplateView):
 
 
 # ============================================================================
-# TUTOR — CRUD
+# TUTOR — CRUD (HTML)
 # ============================================================================
 class TutorListView(LoginRequiredMixin, PermissionRequiredMixin, ListView):
     model = Tutor
@@ -197,7 +227,7 @@ class TutorDeleteView(StaffRequiredMixin, DeleteView):
 
 
 # ============================================================================
-# MASCOTA — CRUD
+# MASCOTA — CRUD (HTML)
 # ============================================================================
 class MascotaListView(LoginRequiredMixin, PermissionRequiredMixin, ListView):
     model = Mascota
@@ -296,10 +326,8 @@ class MascotaDetailView(LoginRequiredMixin, DetailView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        # Traemos todas las citas de esta mascota, ordenadas de la más reciente a la más antigua
         citas = list(self.object.citas.select_related('profesional').order_by('-fecha_hora'))
 
-        # Datos extra que usa el template: si la cita tiene ficha y si es futura
         ahora = timezone.now()
         con_ficha = set(
             FichaClinica.objects
@@ -315,7 +343,7 @@ class MascotaDetailView(LoginRequiredMixin, DetailView):
 
 
 # ============================================================================
-# CITA — CRUD + REGLAS DE NEGOCIO
+# CITA — CRUD + REGLAS DE NEGOCIO (HTML)
 # ============================================================================
 class CitaListView(LoginRequiredMixin, PermissionRequiredMixin, ListView):
     model = Cita
@@ -353,7 +381,6 @@ class CitaCreateView(StaffRequiredMixin, CreateView):
     pasada se dispara automáticamente porque `CitaForm` es un ModelForm
     y Django llama `instance.full_clean()` antes de guardar.
     """
-
     model = Cita
     form_class = CitaForm
     template_name = 'clinica/cita_form.html'
@@ -397,7 +424,6 @@ class CitaUpdateView(StaffRequiredMixin, UpdateView):
 
 class CitaDetailView(StaffRequiredMixin, DetailView):
     """Detalle de una cita con su ficha clínica si existe."""
-
     model = Cita
     template_name = 'clinica/cita_detail.html'
     context_object_name = 'cita'
@@ -425,7 +451,7 @@ class CitaDeleteView(StaffRequiredMixin, DeleteView):
 
 
 # ============================================================================
-# FICHA CLÍNICA — Crear / Editar (asociada a una Cita)
+# FICHA CLÍNICA — Crear / Editar (HTML, asociada a una Cita)
 # ============================================================================
 class FichaCreateView(StaffRequiredMixin, CreateView):
     """
@@ -433,7 +459,6 @@ class FichaCreateView(StaffRequiredMixin, CreateView):
     `crear_recordatorio_control` (signals.py) genera automáticamente un
     Recordatorio de control a 180 días.
     """
-
     model = FichaClinica
     form_class = FichaClinicaForm
     template_name = 'clinica/ficha_form.html'
@@ -481,7 +506,7 @@ class FichaUpdateView(StaffRequiredMixin, UpdateView):
 
 
 # ============================================================================
-# RECORDATORIO — Listar / Crear / Editar / Eliminar / Marcar enviado
+# RECORDATORIO — Listar / Crear / Editar / Eliminar (HTML)
 # ============================================================================
 class RecordatorioListView(StaffRequiredMixin, ListView):
     model = Recordatorio
@@ -566,16 +591,13 @@ class RecordatorioDeleteView(StaffRequiredMixin, DeleteView):
 
 
 # ============================================================================
-# ACCIONES RÁPIDAS (basadas en función)
+# ACCIONES RÁPIDAS (FBV)
 # ============================================================================
 @login_required
 @permission_required('clinica.change_recordatorio', raise_exception=True)
 @require_POST
 def recordatorio_marcar_enviado(request, pk):
-    """
-    Acción rápida: marca un recordatorio como enviado y vuelve al listado.
-    Requiere login + permiso de cambio de recordatorio.
-    """
+    """Marca un recordatorio como enviado y vuelve al listado."""
     recordatorio = get_object_or_404(Recordatorio, pk=pk)
     recordatorio.enviado = True
     recordatorio.save()
@@ -587,11 +609,7 @@ def recordatorio_marcar_enviado(request, pk):
 @permission_required('clinica.change_cita', raise_exception=True)
 @require_POST
 def cita_confirmar_rapido(request, pk):
-    """
-    Cambia el estado de una cita a 'Confirmada' directamente desde el listado.
-    Se ejecuta mediante un formulario POST para evitar cambios accidentales.
-    Requiere login + permiso de cambio de cita.
-    """
+    """Cambia el estado de una cita a 'Confirmada' desde el listado."""
     cita = get_object_or_404(Cita, pk=pk)
     if cita.estado == Cita.ESTADO_PENDIENTE:
         cita.estado = Cita.ESTADO_CONFIRMADA
@@ -623,3 +641,124 @@ def api_mascotas_tutor(request, tutor_id):
 class PortalClienteView(TemplateView):
     """Vista pública que carga el HTML del portal de clientes."""
     template_name = 'portal_cliente.html'
+
+
+# ############################################################################
+#
+#   CAPA API REST — DJANGO REST FRAMEWORK (ViewSets)
+#
+#   Autenticación: JWT (settings.REST_FRAMEWORK).
+#   Permisos: IsAuthenticated por defecto; FichaClinicaViewSet restringe
+#             por grupo ('Administrador', 'Veterinario').
+#   Paginación: PageNumberPagination, PAGE_SIZE=20 (settings.py).
+#
+#   Nota: los ViewSets NO reemplazan a las CBV HTML; conviven con ellas.
+#         El router de DRF debe registrarse en `clinica/api_urls.py`
+#         y montarse bajo `/api/` en `petcare/urls.py`.
+#
+# ############################################################################
+
+# === NUEVO: permiso reutilizable para fichas clínicas ===
+class EsStaffOVeterinario(permissions.BasePermission):
+    """
+    Permite el acceso solo a usuarios autenticados que pertenezcan a los
+    grupos 'Administrador' o 'Veterinario'.
+
+    Se implementa como clase de permiso (en lugar de lanzar excepción en
+    `get_permissions`) para que DRF devuelva un 403 estándar y el
+    comportamiento sea consistente con el resto de la API.
+    """
+    message = 'No tiene permiso para acceder a fichas clínicas.'
+
+    def has_permission(self, request, view):
+        user = request.user
+        return (
+            user and user.is_authenticated and
+            user.groups.filter(name__in=['Administrador', 'Veterinario']).exists()
+        )
+
+
+# === NUEVO: TutorViewSet ===
+class TutorViewSet(viewsets.ModelViewSet):
+    """
+    CRUD completo de tutores vía API.
+
+    - `queryset`: todos los tutores.
+    - `serializer_class`: `TutorSerializer`.
+    - Permisos: `IsAuthenticated` (heredado de settings).
+    """
+    queryset = Tutor.objects.all()
+    serializer_class = TutorSerializer
+
+
+# === NUEVO: MascotaViewSet ===
+class MascotaViewSet(viewsets.ModelViewSet):
+    """
+    CRUD de mascotas vía API.
+
+    - `select_related('tutor')` evita el problema N+1 al serializar
+      `tutor_nombre` (campo calculado del serializer).
+    """
+    queryset = Mascota.objects.select_related('tutor').all()
+    serializer_class = MascotaSerializer
+
+
+# === NUEVO: ProfesionalViewSet ===
+class ProfesionalViewSet(viewsets.ModelViewSet):
+    """
+    CRUD de profesionales (veterinarios) vía API.
+    """
+    queryset = Profesional.objects.all()
+    serializer_class = ProfesionalSerializer
+
+
+# === NUEVO: DisponibilidadViewSet ===
+class DisponibilidadViewSet(viewsets.ModelViewSet):
+    """
+    CRUD de bloques de disponibilidad horaria vía API.
+
+    - `select_related('profesional')` optimiza la serialización.
+    """
+    queryset = Disponibilidad.objects.select_related('profesional').all()
+    serializer_class = DisponibilidadSerializer
+
+
+# === NUEVO: CitaViewSet ===
+class CitaViewSet(viewsets.ModelViewSet):
+    """
+    CRUD de citas vía API.
+
+    La regla anti-solapamiento se dispara automáticamente porque
+    `CitaSerializer.validate()` invoca `Cita.full_clean()`, que a su vez
+    ejecuta `Cita.clean()`. Un POST/PUT con horarios chocando devuelve
+    HTTP 400 con el mensaje de validación.
+    """
+    queryset = Cita.objects.select_related('mascota', 'profesional').all()
+    serializer_class = CitaSerializer
+
+
+# === NUEVO: FichaClinicaViewSet ===
+class FichaClinicaViewSet(viewsets.ModelViewSet):
+    """
+    CRUD de fichas clínicas vía API.
+
+    Restringido a los grupos 'Administrador' y 'Veterinario' mediante
+    `EsStaffOVeterinario`. Un usuario autenticado pero sin el grupo
+    recibe HTTP 403 con el mensaje del permiso.
+
+    - `select_related('cita__mascota')` evita N+1 al listar fichas.
+    """
+    queryset = FichaClinica.objects.select_related('cita__mascota').all()
+    serializer_class = FichaClinicaSerializer
+    permission_classes = [permissions.IsAuthenticated, EsStaffOVeterinario]
+
+
+# === NUEVO: RecordatorioViewSet ===
+class RecordatorioViewSet(viewsets.ModelViewSet):
+    """
+    CRUD de recordatorios vía API.
+
+    - `select_related('mascota')` optimiza la serialización.
+    """
+    queryset = Recordatorio.objects.select_related('mascota').all()
+    serializer_class = RecordatorioSerializer
