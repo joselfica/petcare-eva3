@@ -1,83 +1,125 @@
 # 🐾 PetCare — Sistema de Gestión Clínica Veterinaria
 
-**Evaluación Parcial N°3 — Desarrollo Backend (INACAP)**  
-* **Docente:** Marcelo Alvarado Aravena  
-* **Estudiante:** José L. Fica  
-* **Ponderación:** 30% de la nota final
+**Evaluación N.º 4 — Programación Backend (INACAP) · Unidad 3: API RESTful, Arquitectura AWS y Seguridad**
+
+- **Docente:** Marcelo Alvarado Aravena
+- **Estudiante:** José L. Fica
+- **Base:** proyecto de la Evaluación 3, extendido con los requisitos de la Evaluación 4.
 
 ---
 
-## 📋 Descripción del Proyecto
-**PetCare** es una plataforma Fullstack diseñada para digitalizar la operación de una clínica veterinaria. Resuelve problemas críticos como el solapamiento de citas, la pérdida de fichas clínicas en papel y la falta de seguimiento en vacunación, integrando un panel administrativo completo con un portal público para clientes.
+## 📋 Descripción
 
----
+PetCare digitaliza la operación de una clínica veterinaria: agendamiento sin solapamientos, ficha clínica digital y recordatorios de control. Expone una **API RESTful (Django REST Framework)** protegida con **JWT**, consumida por un frontend web, sobre una **arquitectura distribuida en AWS**.
 
-## 🚀 Stack Tecnológico
+## 🏗️ Arquitectura
 
-| Capa | Tecnología |
-| :--- | :--- |
-| **Backend** | Django 5 + Django REST Framework |
-| **Base de Datos** | PostgreSQL 16 |
-| **Frontend** | HTML5, CSS3, JavaScript (Vanilla + Fetch API) + Bootstrap 5.3 |
-| **Servidor de Aplicación** | Gunicorn |
-| **Servidor Web / Proxy** | Nginx |
-| **Infraestructura** | AWS EC2 (Ubuntu Server 22.04) |
-| **Arquitectura** | Monolito con API REST integrada |
+```
+Usuario ──► EC2 Frontend (Nginx, HTML/JS)
+                │  fetch JSON
+                ▼
+        Amazon API Gateway (REST, etapa prod, throttling 2 req/s, burst 5)
+                │  proxy /{proxy+}
+                ▼
+        EC2 Backend (Nginx → Gunicorn → Django + DRF + SimpleJWT)
+           │                         │
+           ▼                         ▼
+   Amazon RDS PostgreSQL        Amazon S3 (privado)
+   (cifrado KMS, SG 5432)       (SSE-S3, estáticos + comprobantes PDF)
 
----
+   Transversal: CloudWatch (CPUUtilization + alarma + SNS) ·
+   RDS backups automáticos + snapshot manual ·
+   SonarQube (SAST) y OWASP ZAP (DAST) fuera del flujo de solicitudes
+```
 
-## ☁️ Despliegue en AWS EC2 (Aplicación en Vivo)
+| Capa | Servicio | Detalle |
+|---|---|---|
+| Frontend | EC2 + Nginx | `http://54.197.242.48/` |
+| Puerta de enlace | API Gateway REST `petcare-api` (`3yyf1kgr50`) | Etapa `prod`, throttling Rate 2 / Burst 5 |
+| Backend | EC2 `ec2-backend-petcare` + Gunicorn + Nginx | IP elástica `35.168.89.134` |
+| Base de datos | RDS PostgreSQL `petcare-db` | Cifrado en reposo (KMS), solo accesible desde el SG del backend |
+| Archivos | S3 `petcare-estaticos-joselfica-1795809721` | Privado, SSE-S3, Block Public Access, URLs prefirmadas |
+| Monitoreo | CloudWatch | CPUUtilization + alarma con SNS |
 
-* **Portal de Clientes (Público):** [http://34.199.34.121/portal/](http://34.199.34.121/portal/)
-* **Acceso Personal (Staff):** [http://34.199.34.121/](http://34.199.34.121/)
-* **Panel de Administración:** [http://34.199.34.121/admin/](http://34.199.34.121/admin/)
-* **Arquitectura en EC2:** Nginx (puerto 80) -> Gunicorn (socket unix) -> Django -> PostgreSQL (localhost).
-* **Archivos estáticos:** Servidos por Nginx desde `/home/ubuntu/petcare-eva3/staticfiles/`.
+Región: `us-east-1`. Justificación REST API vs HTTP API: se eligió REST API por throttling granular por etapa, posibilidad de planes de uso/API Keys e integración nativa con AWS WAF.
 
----
+## 🚀 Stack
 
-## ⚙️ Funcionalidades Clave
+Django 5 · Django REST Framework · SimpleJWT · PostgreSQL (RDS) · Gunicorn · Nginx · Boto3 / django-storages · python-decouple · Argon2 · Bootstrap 5.3 + JavaScript (Fetch API).
 
-1. **Portal de Clientes (API REST):** Interfaz pública donde los clientes pueden auto-registrarse, registrar su mascota y agendar horas sin necesidad de iniciar sesión.
-2. **Gestión de Entidades:** CRUD completo de Tutores, Mascotas, Profesionales y Disponibilidades.
-3. **Agendamiento Inteligente:** Creación de citas con validación estricta de disponibilidad horaria y anti-solapamiento.
-4. **Ficha Clínica Digital:** Registro de diagnósticos, tratamientos, recetas y exámenes asociados a una cita.
-5. **Recordatorios Automáticos:** Generación automática de un control periódico (180 días) al guardar una ficha clínica (vía `signals.py`).
-6. **Seguridad Basada en Roles:** Gestión de permisos diferenciados (Admin, Veterinario, Recepcionista) en backend y frontend.
-7. **Django Admin Personalizado:** Panel administrativo con filtros, búsquedas avanzadas, inlines y diseño adaptado a la marca.
+## 🔐 Controles de seguridad implementados
 
----
+- **Contraseñas:** `Argon2PasswordHasher` como hasher primario, con PBKDF2 de respaldo. Cada clave se guarda como `argon2$argon2id$...` con salt único.
+- **JWT:** SimpleJWT con rotación de refresh tokens y blacklist. Recursos filtrados por usuario/rol.
+- **Secretos:** solo por variables de entorno (`python-decouple`). Nada en el repositorio.
+- **API Gateway:** throttling con respuesta `429 Too Many Requests`.
+- **RDS:** cifrado en reposo, SG que permite 5432 solo desde el SG del backend, TLS en tránsito.
+- **S3:** SSE-S3, Block Public Access, acceso por IAM role de la instancia y URLs prefirmadas.
+- **SAST:** SonarQube Community 9.9.8 (Quality Gate Passed).
+- **DAST:** OWASP ZAP Baseline sobre el despliegue.
+- **Respaldos:** automáticos con retención de 7 días + snapshot manual `petcare-evidencia-final`. Propuesta cada 7 h: EventBridge Scheduler `rate(7 hours)` → Lambda → `create_db_snapshot`.
 
-## 🛡️ Reglas de Negocio Implementadas
-El sistema cuenta con validaciones robustas a nivel de modelo (ORM):
-* **Anti-solapamiento:** Un profesional no puede tener dos citas que se crucen en el tiempo.
-* **Disponibilidad:** La cita debe caer dentro de un bloque horario configurado para el profesional.
-* **Fecha:** No se permiten agendar citas en el pasado.
+## 🔑 Variables de entorno
 
----
+Copia `.env.example` a `.env` y completa los valores (**nunca** subas `.env` al repositorio).
 
-## 👥 Roles y Usuarios Demo
+```env
+# Django
+SECRET_KEY=cambia-esto
+DEBUG=False
+ALLOWED_HOSTS=35.168.89.134,3yyf1kgr50.execute-api.us-east-1.amazonaws.com
+CSRF_TRUSTED_ORIGINS=https://3yyf1kgr50.execute-api.us-east-1.amazonaws.com
 
-El sistema define 3 roles con permisos diferenciados. Todos usan la contraseña: `petcare2024`
+# Base de datos (RDS)
+DB_NAME=petcare
+DB_USER=petcare_user
+DB_PASSWORD=cambia-esto
+DB_HOST=petcare-db.xxxxxxxx.us-east-1.rds.amazonaws.com
+DB_PORT=5432
 
-| Usuario | Rol | Acceso |
-| :--- | :--- | :--- |
-| `admin_petcare` | **Administrador** | Todos los modelos. Acceso total al `/admin/`. |
-| `vet_petcare` | **Veterinario** | Mascotas, Citas, Fichas Clínicas y Recordatorios. |
-| `recepcion_petcare` | **Recepcionista** | Tutores, Mascotas y Citas (sin acceso a fichas clínicas). |
+# AWS S3
+AWS_STORAGE_BUCKET_NAME=petcare-estaticos-joselfica-1795809721
+AWS_S3_REGION_NAME=us-east-1
+# Credenciales: usar IAM role de la instancia; si no, definir en el entorno
+# AWS_ACCESS_KEY_ID=
+# AWS_SECRET_ACCESS_KEY=
+```
 
-### 🔒 Seguridad de Sesiones
-Para proteger la confidencialidad de las fichas clínicas, el sistema cuenta con un tiempo de expiración de sesión por inactividad. 
-*   **Expiración:** 60 minutos.
-*   **Implementación:** Configurado en `settings.py` (`SESSION_COOKIE_AGE` y `SESSION_SAVE_EVERY_REQUEST`).
+> Ajusta los nombres para que coincidan exactamente con los de tu `settings.py`.
 
----
+## 💻 Ejecución local
 
-## 🛠️ Ejecución Local (Windows)
-
-Sigue estos pasos para correr el proyecto en tu entorno local:
-
-### 1. Clonar el repositorio
-```powershell
+```bash
 git clone https://github.com/joselfica/petcare-eva3.git
 cd petcare-eva3
+python -m venv venv
+# Windows: venv\Scripts\activate   |   Linux/Mac: source venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env        # completar valores
+python manage.py migrate
+python manage.py createsuperuser
+python manage.py runserver
+```
+
+## 🌐 API (resumen)
+
+Autenticación: `POST /api/token/` → `access` y `refresh`. Enviar `Authorization: Bearer <access>`. Renovación: `POST /api/token/refresh/`.
+
+| Recurso | Métodos |
+|---|---|
+| Tutores, Mascotas, Profesionales, Citas, Recordatorios | `GET`, `POST`, `PUT/PATCH`, `DELETE` |
+
+> Ajusta las rutas a las reales de `urls.py`.
+
+Reglas de negocio: anti-solapamiento de citas, disponibilidad del profesional y bloqueo de fechas pasadas.
+
+## 🤖 Uso de IA y contrastación
+
+| Recomendación de IA | Contrastación | Decisión |
+|---|---|---|
+| Argon2id como hasher y rotación/blacklist en SimpleJWT | Django (Password management) y documentación de SimpleJWT | Aplicado |
+| Bucket S3 privado con URLs prefirmadas | AWS S3 Security Best Practices | Aplicado |
+
+## 📂 Evidencias
+
+Ver [`INDICE_EVIDENCIAS.md`](INDICE_EVIDENCIAS.md) y el informe técnico `Informe_Final_EVA4_PetCare_Completo.docx`.

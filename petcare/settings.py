@@ -182,20 +182,27 @@ LOGOUT_REDIRECT_URL = '/'
 # ============================================================================
 # DJANGO REST FRAMEWORK
 # ----------------------------------------------------------------------------
-# Autenticación principal: JWT. Se mantiene SessionAuthentication como
-# fallback para el admin navegable y pruebas desde el navegador.
+# Autenticación principal y única: JWT (stateless).
+#
+# Se eliminó SessionAuthentication y BasicAuthentication porque:
+#   1. SessionAuthentication obliga a validar CSRF en cada POST/PUT/DELETE,
+#      lo que rompe el flujo con frontend desacoplado que envía Bearer tokens.
+#   2. BasicAuthentication envía credenciales en cada request, lo que es
+#      incompatible con el diseño de API Gateway + JWT de EVA 4.
+#
+# La Browsable API de DRF sigue funcionando para GET con JWT, pero si
+# se necesita navegar y hacer POST desde el navegador, se puede habilitar
+# SessionAuthentication SOLO en vistas específicas (no globalmente).
 # ============================================================================
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework_simplejwt.authentication.JWTAuthentication',  # === NUEVO ===
-        'rest_framework.authentication.SessionAuthentication',        # fallback
-        'rest_framework.authentication.BasicAuthentication',          # fallback
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
     ),
-    'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',  # === NUEVO ===
-    'PAGE_SIZE': 20,                                                               # === NUEVO ===
+    'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
+    'PAGE_SIZE': 20,
 }
 
 
