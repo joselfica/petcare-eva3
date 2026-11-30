@@ -1,93 +1,82 @@
 # 🐾 PetCare — Sistema de Gestión Clínica Veterinaria
 
-**Evaluación N.º 4 — Programación Backend (INACAP) · Unidad 3: API RESTful, Arquitectura AWS y Seguridad**
+**Evaluación N.° 4 — Programación Backend (INACAP) · Unidad 3: API RESTful, arquitectura AWS, integración y seguridad**
 
 - **Docente:** Marcelo Alvarado Aravena
 - **Estudiante:** José L. Fica
-- **Base:** proyecto de la Evaluación 3, extendido con los requisitos de la Evaluación 4.
+- Proyecto base de la Evaluación 3, extendido con los requisitos de la Evaluación 4.
 
----
+## Descripción
 
-## 📋 Descripción
+PetCare digitaliza la operación de una clínica veterinaria: agendamiento sin solapamientos, ficha clínica digital y recordatorios de control. Expone una **API RESTful (Django REST Framework)** con autenticación **JWT** y un **portal público** de agendamiento, sobre una arquitectura distribuida en AWS (región `us-east-1`).
 
-PetCare digitaliza la operación de una clínica veterinaria: agendamiento sin solapamientos, ficha clínica digital y recordatorios de control. Expone una **API RESTful (Django REST Framework)** protegida con **JWT**, consumida por un frontend web, sobre una **arquitectura distribuida en AWS**.
-
-## 🏗️ Arquitectura
+## Arquitectura
 
 ```
-Usuario ──► EC2 Frontend (Nginx, HTML/JS)
-                │  fetch JSON
+Usuario ─► EC2 Frontend (Nginx · portal web)
+                │  HTTPS · JSON
                 ▼
-        Amazon API Gateway (REST, etapa prod, throttling 2 req/s, burst 5)
-                │  proxy /{proxy+}
+        Amazon API Gateway (REST, etapa prod · Rate 2/s · Burst 5)
+                │  integración HTTP proxy  /{proxy+}
                 ▼
-        EC2 Backend (Nginx → Gunicorn → Django + DRF + SimpleJWT)
-           │                         │
-           ▼                         ▼
+        EC2 Backend (Gunicorn :8000 · Django + DRF + SimpleJWT)
+           │                          │
+           ▼                          ▼
    Amazon RDS PostgreSQL        Amazon S3 (privado)
-   (cifrado KMS, SG 5432)       (SSE-S3, estáticos + comprobantes PDF)
+   cifrado KMS · SG 5432        SSE-S3 · URLs prefirmadas
 
-   Transversal: CloudWatch (CPUUtilization + alarma + SNS) ·
-   RDS backups automáticos + snapshot manual ·
-   SonarQube (SAST) y OWASP ZAP (DAST) fuera del flujo de solicitudes
+Transversal: CloudWatch (alarma CPUUtilization) · copias automáticas de RDS + snapshot manual ·
+SonarQube (SAST) y OWASP ZAP (DAST) fuera del flujo de solicitudes
 ```
 
 | Capa | Servicio | Detalle |
 |---|---|---|
 | Frontend | EC2 + Nginx | `http://54.197.242.48/` |
-| Puerta de enlace | API Gateway REST `petcare-api` (`3yyf1kgr50`) | Etapa `prod`, throttling Rate 2 / Burst 5 |
-| Backend | EC2 `ec2-backend-petcare` + Gunicorn + Nginx | IP elástica `35.168.89.134` |
-| Base de datos | RDS PostgreSQL `petcare-db` | Cifrado en reposo (KMS), solo accesible desde el SG del backend |
+| Puerta de enlace | API Gateway REST `petcare-api` (`3yyf1kgr50`) | Etapa `prod`, throttling 2 req/s y ráfaga 5 |
+| Backend | EC2 + Gunicorn | `35.168.89.134`, puerto 8000 |
+| Base de datos | RDS PostgreSQL 18.3 `petcare-db` | Cifrado en reposo (KMS), accesible solo desde el SG del backend |
 | Archivos | S3 `petcare-estaticos-joselfica-1795809721` | Privado, SSE-S3, Block Public Access, URLs prefirmadas |
-| Monitoreo | CloudWatch | CPUUtilization + alarma con SNS |
 
-Región: `us-east-1`. Justificación REST API vs HTTP API: se eligió REST API por throttling granular por etapa, posibilidad de planes de uso/API Keys e integración nativa con AWS WAF.
+REST API (y no HTTP API) por el throttling por etapa y la posibilidad de integrar AWS WAF.
 
-## 🚀 Stack
+## Stack
 
-Django 5 · Django REST Framework · SimpleJWT · PostgreSQL (RDS) · Gunicorn · Nginx · Boto3 / django-storages · python-decouple · Argon2 · Bootstrap 5.3 + JavaScript (Fetch API).
+Django 5 · Django REST Framework · SimpleJWT · PostgreSQL · Gunicorn · Nginx (frontend) · django-storages / Boto3 · python-decouple · Argon2 · Bootstrap 5.3 + JavaScript (Fetch API).
 
-## 🔐 Controles de seguridad implementados
+## API
 
-- **Contraseñas:** `Argon2PasswordHasher` como hasher primario, con PBKDF2 de respaldo. Cada clave se guarda como `argon2$argon2id$...` con salt único.
-- **JWT:** SimpleJWT con rotación de refresh tokens y blacklist. Recursos filtrados por usuario/rol.
-- **Secretos:** solo por variables de entorno (`python-decouple`). Nada en el repositorio.
-- **API Gateway:** throttling con respuesta `429 Too Many Requests`.
-- **RDS:** cifrado en reposo, SG que permite 5432 solo desde el SG del backend, TLS en tránsito.
-- **S3:** SSE-S3, Block Public Access, acceso por IAM role de la instancia y URLs prefirmadas.
-- **SAST:** SonarQube Community 9.9.8 (Quality Gate Passed).
-- **DAST:** OWASP ZAP Baseline sobre el despliegue.
-- **Respaldos:** automáticos con retención de 7 días + snapshot manual `petcare-evidencia-final`. Propuesta cada 7 h: EventBridge Scheduler `rate(7 hours)` → Lambda → `create_db_snapshot`.
+Autenticación: `POST /api/token/` devuelve `access` y `refresh`. Las rutas `/api/*` exigen la cabecera `Authorization: Bearer <access>`; sin token responden `401`.
 
-## 🔑 Variables de entorno
+| Recurso | Ruta | Métodos |
+|---|---|---|
+| Tutores | `/api/tutores/` | GET, POST, PUT/PATCH, DELETE |
+| Mascotas | `/api/mascotas/` | GET, POST, PUT/PATCH, DELETE |
+| Profesionales | `/api/profesionales/` | GET, POST, PUT/PATCH, DELETE |
+| Disponibilidades | `/api/disponibilidades/` | GET, POST, PUT/PATCH, DELETE |
+| Citas | `/api/citas/` | GET, POST, PUT/PATCH, DELETE |
+| Fichas clínicas | `/api/fichas/` | GET, POST, PUT/PATCH, DELETE |
+| Recordatorios | `/api/recordatorios/` | GET, POST, PUT/PATCH, DELETE |
 
-Copia `.env.example` a `.env` y completa los valores (**nunca** subas `.env` al repositorio).
+El portal público (`/portal/profesionales/`, `/portal/mascotas/`, `/portal/citas/`, `/portal/registro/`) no usa JWT por diseño, para que un cliente pueda agendar sin cuenta.
 
-```env
-# Django
-SECRET_KEY=cambia-esto
-DEBUG=False
-ALLOWED_HOSTS=35.168.89.134,3yyf1kgr50.execute-api.us-east-1.amazonaws.com
-CSRF_TRUSTED_ORIGINS=https://3yyf1kgr50.execute-api.us-east-1.amazonaws.com
+Reglas de negocio: anti-solapamiento de citas, disponibilidad del profesional y bloqueo de fechas pasadas.
 
-# Base de datos (RDS)
-DB_NAME=petcare
-DB_USER=petcare_user
-DB_PASSWORD=cambia-esto
-DB_HOST=petcare-db.xxxxxxxx.us-east-1.rds.amazonaws.com
-DB_PORT=5432
+## Seguridad implementada
 
-# AWS S3
-AWS_STORAGE_BUCKET_NAME=petcare-estaticos-joselfica-1795809721
-AWS_S3_REGION_NAME=us-east-1
-# Credenciales: usar IAM role de la instancia; si no, definir en el entorno
-# AWS_ACCESS_KEY_ID=
-# AWS_SECRET_ACCESS_KEY=
-```
+- **Contraseñas:** `Argon2PasswordHasher` como hasher principal (`argon2id`, salt único por usuario).
+- **Secretos:** solo por variables de entorno (`python-decouple`); `.env` no se versiona.
+- **JWT:** SimpleJWT con duración configurable de los tokens.
+- **API Gateway:** límite de solicitudes con respuesta `429`.
+- **RDS:** cifrado en reposo (KMS), TLS en tránsito (`sslmode=require`) y Security Group que permite el 5432 solo desde el SG del backend.
+- **S3:** privado, SSE-S3, Block Public Access y URLs prefirmadas; acceso por rol IAM de la instancia.
+- **Respaldos:** copias automáticas de RDS (7 días) y snapshot manual. Respaldo cada 7 horas: propuesta con EventBridge Scheduler + Lambda.
+- **Análisis:** SonarQube (SAST) y OWASP ZAP (DAST); ver `Informe_SAST_DAST_PetCare_EVA4.docx`.
 
-> Ajusta los nombres para que coincidan exactamente con los de tu `settings.py`.
+## Variables de entorno
 
-## 💻 Ejecución local
+Copia `.env.example` a `.env` y completa los valores (nunca lo subas al repositorio). Variables: `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`, `ACCESS_TOKEN_LIFETIME_MIN`, `REFRESH_TOKEN_LIFETIME_DAYS`, `AWS_STORAGE_BUCKET_NAME`, `AWS_S3_REGION_NAME`.
+
+## Ejecución local
 
 ```bash
 git clone https://github.com/joselfica/petcare-eva3.git
@@ -101,25 +90,20 @@ python manage.py createsuperuser
 python manage.py runserver
 ```
 
-## 🌐 API (resumen)
+## Despliegue (resumen)
 
-Autenticación: `POST /api/token/` → `access` y `refresh`. Enviar `Authorization: Bearer <access>`. Renovación: `POST /api/token/refresh/`.
+- **Backend:** `gunicorn petcare.wsgi:application --bind 0.0.0.0:8000` en la EC2 backend.
+- **Frontend:** `frontend/index.html` servido por Nginx en la EC2 frontend; `API_BASE` apunta a la URL de API Gateway.
+- **API Gateway:** recurso `/{proxy+}` (ANY) con integración HTTP proxy a `http://<IP-backend>:8000/{proxy}`.
 
-| Recurso | Métodos |
-|---|---|
-| Tutores, Mascotas, Profesionales, Citas, Recordatorios | `GET`, `POST`, `PUT/PATCH`, `DELETE` |
-
-> Ajusta las rutas a las reales de `urls.py`.
-
-Reglas de negocio: anti-solapamiento de citas, disponibilidad del profesional y bloqueo de fechas pasadas.
-
-## 🤖 Uso de IA y contrastación
+## Uso de IA y contrastación
 
 | Recomendación de IA | Contrastación | Decisión |
 |---|---|---|
-| Argon2id como hasher y rotación/blacklist en SimpleJWT | Django (Password management) y documentación de SimpleJWT | Aplicado |
+| Argon2id como hasher y rotación de tokens en SimpleJWT | Django (Password management) y documentación de SimpleJWT | Aplicado |
 | Bucket S3 privado con URLs prefirmadas | AWS S3 Security Best Practices | Aplicado |
 
-## 📂 Evidencias
+## Documentación y evidencias
 
-Ver [`INDICE_EVIDENCIAS.md`](INDICE_EVIDENCIAS.md) y el informe técnico `Informe_Final_EVA4_PetCare_Completo.docx`.
+- `Informe_Tecnico_PetCare_EVA4.docx`: arquitectura, configuraciones, seguridad e índice de evidencias.
+- `Informe_SAST_DAST_PetCare_EVA4.docx`: resultados de SonarQube y OWASP ZAP.
